@@ -1,105 +1,111 @@
 # Metodología
 
-En esta sección se describe cómo está diseñado el sistema distribuido, cuáles son las entradas y salidas, y las condiciones de operación del experimento.
+En esta sección se describe el diseño del sistema distribuido para procesamiento de imágenes, la arquitectura del clúster de computadoras utilizado, así como las herramientas, entradas, salidas y condiciones de operación del experimento.
 
----
+## 1. Diseño y Arquitectura del Cluster
 
-## 1. Diseño del Sistema Distribuido  
-### 1.1 Arquitectura General  
-- **Nodos**: 3 equipos heterogéneos conectados en red local (Ethernet).  
-- **Maestro** (rank 0):  
-  1. Lee la lista de 600 imágenes de entrada (directorio).  
-  2. Envía peticiones de tarea a los trabajadores (ranks 1, 2 y 3) mediante MPI.  
-  3. Recibe solicitudes y asigna índices de archivos hasta que no queden más.  
-  4. Registra tiempo total de procesamiento en `estadisticas.txt`.
-- **Trabajadores** (ranks 1–3):  
-  1. Envían solicitud de tarea al maestro.  
-  2. Reciben índice de imagen; si es válido, leen el archivo BMP (cabecera + píxeles).  
-  3. Aplican en paralelo (OpenMP) todas las transformaciones solicitadas.  
-  4. Guardan los resultados con sufijos en el directorio `salidas/`.  
-  5. Reiteran hasta que el maestro responda “no más tareas”.
+### 1.1 Arquitectura General
 
-### 1.2 Flujo de datos (Entradas y Salidas)  
-- **Entradas**  
-  - Parámetros de ejecución:  
-    1. `KERNEL_SIZE`: tamaño del filtro de desenfoque (55–155).  
-    2. `DIRECTORIO_IMAGENES`: carpeta que contiene los 600 archivos `.bmp`.  
-  - Archivos BMP originales: 600 imágenes de 800×800 píxeles.  
-- **Salidas**  
-  - En `salidas/`: por cada imagen original (ID n):  
-    1. `n_gris_<kernel>.bmp`  
-    2. `n_esp_h_<kernel>.bmp`  
-    3. `n_esp_v_<kernel>.bmp`  
-    4. `n_esp_h_gris_<kernel>.bmp`  
-    5. `n_esp_v_gris_<kernel>.bmp`  
-    6. `n_blur_<kernel>.bmp`  
-  - Archivo de métricas: `estadisticas.txt`, con:  
-    - Tiempo total del maestro.  
-    - Opcional: (se pueden agregar líneas para cada trabajador con lecturas/escrituras).
+El sistema está basado en **computación distribuida con MPI** sobre un clúster de 3 computadoras físicas, todas corriendo **Linux Mint** con acceso por red local. Cada nodo tiene instalado:
 
-### 1.3 Detalles de Implementación  
-1. **Lectura de cabeceras** (función `readHeader` en `bmp_utils.c`):  
-   - Recupera `width`, `height` y toda la cabecera BMP de 54 bytes.  
-2. **Creación de carpeta de salida** (`createFolder("salidas")`):  
-   - Si no existe, crea `salidas/` con permisos `0700`.  
-3. **Distribución de tareas con MPI**:  
-   - Maestro usa tags:  
-     - `TASK_REQUEST = 1`  
-     - `TASK_ASSIGNMENT = 2`  
-     - `NO_MORE_TASKS = 3`  
-   - Trabajadores envían un entero “dummy” con tag `TASK_REQUEST`.  
-   - Maestro responde con índice de imagen o con `NO_MORE_TASKS`.  
-4. **Procesamiento en cada trabajador**:  
-   - **Variables globales**  
-     ```c
-     extern int width, height;
-     extern unsigned char header[54];
-     static int KERNEL_SIZE;
-     ```
-   - **Buffering de píxeles** (arrays dinámicos):  
-     - `buf_orig`, `buf_gray`, `buf_tmp`, `buf_blur`, `buf_hmirror`, `buf_vmirror`, `buf_hgray`, `buf_vgray`.  
-   - **Pasos de transformación** (cada uno paralelo con OpenMP):  
-     1. **Grises**:  
-        ```c
-        #pragma omp parallel for schedule(static)
-        for (size_t j = 0; j < npix; j++) {
-            unsigned char lum = (unsigned char)(0.21f * buf_orig[j].r 
-                                               + 0.72f * buf_orig[j].g 
-                                               + 0.07f * buf_orig[j].b);
-            buf_gray[j].r = buf_gray[j].g = buf_gray[j].b = lum;
-        }
-        ```  
-     2. **Espejo Horizontal y Vertical (color)**:  
-        ```c
-        #pragma omp parallel for collapse(2) schedule(static)
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                size_t idx = y * width + x;
-                buf_hmirror[idx] = buf_orig[y * width + (width - 1 - x)];
-                buf_vmirror[idx] = buf_orig[(height - 1 - y) * width + x];
-            }
-        }
-        ```  
-     3. **Espejo Horizontal y Vertical sobre la imagen en escala de grises** (similares a los anteriores, pero usando `buf_gray`).  
-     4. **Desenfoque (blur)**:  
-        - Primero se aplica un filtro de “barrido” horizontal: promedia vecinos en el eje X.  
-        - Luego un “barrido” vertical sobre `buf_tmp` para obtener `buf_blur`.  
-        - Ambos bucles anidados van de `y = 0..height-1` y `x = 0..width-1`, usando ventana de tamaño `KERNEL_SIZE / 2` a cada lado.  
-5. **Escritura de cada BMP modificado** (`writeBMP` en `bmp_utils.c`):  
-   - Forma nombre: `salidas/%06d_%s_%d.bmp` (donde `%06d` es el ID de imagen, `%s` el sufijo de transformación, `%d` el kernel).  
-   - Escribe la cabecera (54 bytes) y luego el arreglo de píxeles.
+* **mpich v4.0** para la mensajería MPI
+* **NFS (Network File System)** para compartir la carpeta `/home/mpiu` (exportada desde un nodo, montada en los demás)
+* **OpenSSH server** para acceso sin contraseña por SSH
+* Configuración de usuarios y permisos:
 
-### 1.4 Condiciones de Operación del Experimento  
-- **Red local**:  
-  - Los tres nodos deben poder intercambiar mensajes MPI sin pérdidas (ping constante < 1 ms).  
-- **Hardware (opciones comparadas)**:  
-  - Nodos locales: tres PCs idénticos o heterogéneos (ver sección Comparación de Costos).  
-  - Parámetros fijos: 600 imágenes de 800×800 px, `KERNEL_SIZE = 55`.  
-  - Festiva de entradas/salidas: sistema de archivos local con I/O capaz de al menos 50 MB/s.  
-- **Duración**:  
-  - Cada prueba lanza el programa como:  
-    ```bash
-    mpirun -n 4 -f machinefile ./programa 55 ./imagenes/*.bmp
-    ```  
-  - Se repite cinco veces y se toma el promedio (ver sección Resultados).
+  * El usuario `mpiu` existe en todos los hosts
+  * Mount: `sudo mount ip=/home/mpiu /home/mpiu`
+  * Permisos: `chmod -R 700 /home/mpiu/.ssh` y `chmod 600 /home/mpiu/.ssh/authorized_keys`
 
+El clúster se opera mediante un archivo `machinefile`, donde se especifican los hosts y el número de slots (procesos MPI) a lanzar en cada máquina.
+
+### 1.2 Herramientas y Automatización
+
+Se desarrolló una **interfaz gráfica en Python (PyQt5)** que automatiza la configuración, ejecución y monitoreo del procesamiento distribuido. La interfaz permite:
+
+* Seleccionar la carpeta de imágenes de entrada
+* Editar la lista de hosts y slots (dinámicamente o cargando un machinefile existente)
+* Configurar el parámetro de tamaño de kernel
+* Lanzar el procesamiento distribuidamente con `mpirun`
+* Monitorear el avance y las métricas (lecturas, escrituras, rendimiento, logs) en tiempo real
+* Visualizar el log de ejecución y métricas extraídas de `estadisticas.txt`
+
+La interfaz ejecuta, vía subprocess, el comando:
+
+```bash
+mpirun -np <total_slots> -f <machinefile> ./programa <kernel_size> <directorio_imagenes>
+```
+
+## 2. Funcionamiento Interno: main.c y distribución de tareas
+
+### 2.1 Maestro (Rank 0)
+
+* **Lectura de nombres de archivos**: Escanea la carpeta de entrada y prepara una lista de imágenes BMP a procesar.
+* **Broadcast**: Difunde al resto de nodos la lista de archivos.
+* **Distribución dinámica de tareas**: Atiende peticiones de trabajo de los workers. Asigna imágenes a procesar, monitorea latidos (heartbeat) y re-asigna tareas si detecta nodos caídos.
+* **Recolección y registro de métricas**: Al finalizar, escribe en `estadisticas.txt` el tiempo total, lecturas, escrituras, throughput (pixeles/segundo) y rendimiento estimado (MIPS).
+
+### 2.2 Workers (Ranks 1..N)
+
+* **Inicialización**: Reciben la lista de imágenes por broadcast y se sincronizan.
+* **Heartbeat**: Hilo separado envía señales periódicas al maestro para reportar “vida” (detectando caídas/fallos).
+* **Bucle de trabajo**:
+
+  * Solicitan una tarea (imagen a procesar).
+  * Reciben el índice de la imagen a procesar, o señal de término.
+  * Leen la imagen BMP.
+  * Ejecutan en **paralelo (OpenMP, 4 threads)** las siguientes transformaciones:
+
+    * Conversión a escala de grises
+    * Espejo horizontal/vertical (color y grises)
+    * Filtro de desenfoque (blur, por convolución con ventana KERNEL\_SIZE)
+  * Guardan las 6 variantes generadas por imagen en la carpeta `salidas/` con nombre:
+
+    ```
+    <id>_gris_<kernel>.bmp
+    <id>_esp_h_<kernel>.bmp
+    <id>_esp_v_<kernel>.bmp
+    <id>_esp_h_gris_<kernel>.bmp
+    <id>_esp_v_gris_<kernel>.bmp
+    <id>_blur_<kernel>.bmp
+    ```
+  * Libera buffers y repite.
+
+### 2.3 Robustez y Resiliencia
+
+* El maestro detecta workers caídos (si no recibe latidos) y reasigna tareas automáticamente.
+* Las estadísticas reportan posibles caídas y reintentos, para diagnóstico.
+
+## 3. Flujo de Datos y Parámetros
+
+### Entradas
+
+* **Carpeta de imágenes BMP**: 600 archivos de 800x800 px
+* **KERNEL\_SIZE**: tamaño del filtro de blur, configurable (rango 55-155)
+* **machinefile**: hosts y slots
+
+### Salidas
+
+* **Directorio `salidas/`**: Para cada imagen, 6 archivos BMP procesados, siguiendo la nomenclatura mencionada.
+* **Archivo `estadisticas.txt`**: Incluye tiempo total, operaciones, throughput, rendimiento estimado.
+
+## 4. Condiciones de Operación y Experimentos
+
+* Todos los nodos deben comunicarse por MPI y montar la carpeta compartida por NFS.
+* Se utiliza un switch Ethernet con baja latencia (<1 ms ping).
+* Se ejecutan pruebas de 600 imágenes, repitiendo el experimento 5 veces y reportando el promedio.
+* La interfaz gráfica puede ejecutarse desde cualquier nodo (idealmente el maestro).
+
+## 5. Resumen Visual del Flujo
+
+1. El usuario lanza la interfaz → selecciona carpeta, kernel y hosts → clic en “Iniciar procesamiento”
+2. Se genera el machinefile y se ejecuta `mpirun`
+3. Maestro y workers coordinan tareas vía MPI y procesan imágenes
+4. El progreso se muestra en la GUI en tiempo real
+5. Al terminar, se reportan métricas y archivos de salida listos para análisis
+
+## 6. Ventajas y Consideraciones
+
+* Permite configuración dinámica y ejecución completamente automatizada desde la GUI.
+* Alta tolerancia a fallos de workers.
+* **Fácil extensión:** se puede modificar el número de imágenes, el kernel, y los hosts de manera flexible.
