@@ -1,163 +1,76 @@
-# Interfaz en PyQt5 `(app.py)`
-```python
-from PyQt5.QtCore import Qt, QThread, pyqtSignal
-from PyQt5.QtGui import QFont
-from PyQt5.QtWidgets import (
-    QApplication, QWidget, QLabel, QListWidget, QPushButton, QFileDialog, QVBoxLayout
-)
-import subprocess
-import sys
+# Interfaz Gráfica PyQt5 (`inter.py`)
 
-VALID_EXTENSIONS = ("png", "jpg", "jpeg", "bmp")
+La interfaz gráfica permite operar el clúster distribuido de procesamiento de imágenes de manera intuitiva, sin requerir comandos por terminal. **Todas las funciones clave (selección de carpeta, hosts, parámetros, avance, métricas y logs) están disponibles visualmente**.
 
-class ProcessorThread(QThread):
-    progress = pyqtSignal(int)
-    finished = pyqtSignal(str)
+## Vista general de la aplicación
 
-    def __init__(self, files):
-        super().__init__()
-        self.files = files
+**Figura 1: Pantalla principal al iniciar la aplicación**
 
-    def run(self):
-        if len(self.files) < 1:
-            self.finished.emit("Selecciona al menos un archivo de imagen.")
-            return
+![Pantalla principal](./docs/interfaz_inicio.png)
 
-        try:
-            command = [
-                "mpirun",
-                "-n", "2",
-                "-f", "machinefile",
-                "./programa",
-                "55",
-                *self.files
-            ]
-            result = subprocess.run(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                check=True,
-                text=True
-            )
-        except subprocess.CalledProcessError as e:
-            self.finished.emit(f"Error al ejecutar el programa: {e}")
-            return
+> *Al abrir la interfaz, se muestra la opción para arrastrar una carpeta de imágenes o seleccionarla manualmente.*
 
-        self.progress.emit(100)
-        self.finished.emit("Procesamiento completado.")
+## Selección de carpeta y configuración de clúster
 
-class ImageLabel(QLabel):
-    def __init__(self):
-        super().__init__()
-        self.setAlignment(Qt.AlignCenter)
-        self.setText('\n\n Arrastra archivos aquí \n\n')
-        self.setStyleSheet('''QLabel { border: 3px dashed #aaa }''')
+**Figura 2: Selección de carpeta de imágenes y configuración de hosts**
 
-class MainWindow(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.resize(500, 600)
-        self.setWindowTitle("Aplicación de Procesamiento de Imágenes")
+![Selección de carpeta y hosts](./docs/interfaz_hosts.png)
 
-        layout = QVBoxLayout()
+> *Después de seleccionar una carpeta de imágenes, puedes añadir las direcciones IP/hostnames y la cantidad de procesos (“slots”) para cada nodo del clúster. Además, puedes importar un archivo “machinefile” existente.*
 
-        self.label = QLabel("Process images")
-        self.label.setAlignment(Qt.AlignCenter)
-        font = QFont()
-        font.setPointSize(20)
-        self.label.setFont(font)
-        self.label.setFixedHeight(80)
+---
 
-        self.photo_viewer = ImageLabel()
-        self.photo_viewer.setFixedHeight(250)
+## Parámetros y ejecución
 
-        self.image_list = QListWidget()
-        self.image_list.hide()
+**Figura 3: Configuración del kernel y lanzamiento**
 
-        self.open_files_button = QPushButton("Seleccionar Archivos")
-        self.open_files_button.clicked.connect(self.open_files_dialog)
+![Configuración y procesamiento](./docs/interfaz_kernel_procesar.png)
 
-        self.upload_files_button = QPushButton("Enviar")
-        self.upload_files_button.clicked.connect(self.start_processing)
-        self.upload_files_button.setFixedHeight(40)
+> *Puedes ajustar el tamaño del kernel para el filtro de desenfoque y, una vez listos los parámetros, iniciar el procesamiento. El botón “Iniciar Procesamiento” solo se habilita si todos los campos requeridos están configurados.*
 
-        layout.addWidget(self.label)
-        layout.addWidget(self.photo_viewer)
-        layout.addWidget(self.image_list)
-        layout.addWidget(self.open_files_button)
-        layout.addWidget(self.upload_files_button)
+---
 
-        self.setLayout(layout)
-        self.selected_files = []
+## Monitoreo en tiempo real
 
-    def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
-        else:
-            event.ignore()
+**Figura 4: Barra de progreso y logs**
 
-    def dragMoveEvent(self, event):
-        event.acceptProposedAction()
+![Logs](./docs/interfaz_logs.png)
 
-    def dropEvent(self, event):
-        if event.mimeData().hasUrls():
-            files = []
-            for url in event.mimeData().urls():
-                local_path = url.toLocalFile()
-                ext = local_path.split('.')[-1].lower()
-                if ext in VALID_EXTENSIONS:
-                    files.append(local_path)
-            self.selected_files = files
-            self.image_list.clear()
-            self.image_list.addItems(files)
-            self.image_list.show()
-            event.acceptProposedAction()
-        else:
-            event.ignore()
+![Progreso](./docs/interfaz_progreso.png)
 
-    def open_files_dialog(self):
-        options = QFileDialog.Options()
-        files, _ = QFileDialog.getOpenFileNames(
-            self, "Selecciona Imágenes", "", "Image Files (*.png *.jpg *.jpeg *.bmp)", options=options
-        )
-        if files:
-            self.selected_files = files
-            self.image_list.clear()
-            self.image_list.addItems(files)
-            self.image_list.show()
+> *Durante la ejecución, se muestra una barra de progreso, el porcentaje de avance y los logs en tiempo real de todos los nodos. Los logs ayudan a detectar problemas de comunicación o caídas de nodos.*
 
-    def start_processing(self):
-        if not self.selected_files or len(self.selected_files) < 1:
-            self.label.setText("Selecciona al menos un archivo de imagen.")
-            return
+---
 
-        self.label.setText("Procesando archivos...")
-        self.processor = ProcessorThread(self.selected_files)
-        self.processor.finished.connect(self.on_finished)
-        self.processor.start()
+## Visualización de métricas
 
-    def on_finished(self, message):
-        self.label.setText(message)
-        self.image_list.clear()
-        self.selected_files = []
+**Figura 5: Métricas de procesamiento**
 
-if __name__ == "__main__":
-    app = QApplication(sys.argv)
-    window = MainWindow()
-    window.show()
-    sys.exit(app.exec_())
+![Métricas finales](./docs/interfaz_metricas.png)
 
-```
+> *Al finalizar, la interfaz muestra automáticamente las métricas extraídas del archivo `estadisticas.txt`, incluyendo localidades leídas/escritas, pixeles por segundo y rendimiento en MIPS.*
 
-## Instrucciones para ejecutar la GUI:
+## Ventajas de la interfaz
 
-### 1. Instala PyQt5
-```bash
-pip install PyQt5
-```
-### 2. Asegúrate de que el ejecutable `./programa` (compilado en C) esté en el mismo directorio que `app.py`.
-### 3. Ejecuta
-```bash
-python app.py
-```
-### 4. En la interfaz podrás arrastrar o seleccionar imágenes, y luego hacer clic en “Enviar” para iniciar el procesamiento MPI.
+* **Usabilidad:** No es necesario conocer comandos de MPI ni editar archivos manualmente.
+* **Automatización:** La interfaz genera el archivo `machinefile` a partir de la configuración de hosts/slots.
+* **Monitoreo:** Progreso y logs unificados en tiempo real; facilita la detección de problemas.
+* **Flexibilidad:** Permite editar el clúster y parámetros sin reiniciar la aplicación.
+* **Portabilidad:** Puede ejecutarse desde cualquier nodo con acceso a la carpeta compartida y el binario C.
+
+## Requisitos para su funcionamiento
+
+* Tener instalado PyQt5 (`pip install PyQt5`).
+* El archivo `./programa` (binario compilado en C) debe estar en el mismo directorio que la interfaz.
+* Acceso por red y SSH sin contraseña entre los nodos especificados.
+* La carpeta de imágenes y el directorio de salida (`salidas/`) deben ser accesibles por todos los nodos.
+
+## Flujo de uso típico
+
+1. **Abrir la aplicación.**
+2. **Seleccionar o arrastrar la carpeta de imágenes** a procesar.
+3. **Agregar hosts e indicar la cantidad de slots** (procesos MPI por máquina).
+4. (Opcional) **Importar un machinefile** existente.
+5. **Ajustar el Kernel Size** si es necesario.
+6. **Iniciar el procesamiento** y observar el avance y los logs.
+7. **Al terminar, revisar las métricas** y los archivos procesados en la carpeta `salidas/`.
