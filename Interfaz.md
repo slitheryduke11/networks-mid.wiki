@@ -3,7 +3,7 @@
 La interfaz gráfica permite operar el clúster distribuido de procesamiento de imágenes de manera intuitiva, sin requerir comandos por terminal. **Todas las funciones clave (selección de carpeta, hosts, parámetros, avance, métricas y logs) están disponibles visualmente**.
 
 ## Vista general de la aplicación
-
+![Pantalla Completa](./docs/interfaz.png)
 **Figura 1: Pantalla principal al iniciar la aplicación**
 
 ![Pantalla principal](./docs/interfaz_inicio.png)

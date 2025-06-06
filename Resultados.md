@@ -6,8 +6,8 @@ Aquí se presentan las métricas obtenidas en el experimento local y la comparac
 
 > **Condiciones de prueba**
 >
-> * 3 nodos en red Gigabit Ethernet.
-> * Cada nodo: Xtreme PC Gaming, CPU AMD Ryzen 5 8500G, GPU integrada, Linux Mint, discos locales SSD.
+> * 3 nodos en red LAN.
+> * Cada nodo: Linux Mint, MPICH 4.0.
 > * 600 imágenes BMP de 800×800 px, `KERNEL_SIZE = 55`.
 > * Se realizaron **3 experimentos independientes**.
 

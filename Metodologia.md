@@ -19,6 +19,125 @@ El sistema está basado en **computación distribuida con MPI** sobre un clúste
 
 El clúster se opera mediante un archivo `machinefile`, donde se especifican los hosts y el número de slots (procesos MPI) a lanzar en cada máquina.
 
+#### Instalación y Configuración Paso a Paso
+
+#### **A) NFS: Maestro y Clientes**
+
+**1. En el nodo maestro (exportador NFS):**
+
+* Instala el servidor NFS:
+
+  ```bash
+  sudo apt update
+  sudo apt install nfs-kernel-server
+  ```
+* Edita el archivo de exports para compartir `/home/mpiu` (asumiendo que la red es 192.168.3.0/24):
+
+  ```bash
+  sudo nano /etc/exports
+  ```
+
+  Agrega la línea:
+
+  ```
+  /home/mpiu 192.168.3.0/24(rw,sync,no_subtree_check,no_root_squash)
+  ```
+* Aplica la exportación:
+
+  ```bash
+  sudo exportfs -ra
+  sudo systemctl restart nfs-kernel-server
+  ```
+* Verifica la exportación:
+
+  ```bash
+  showmount -e
+  ```
+
+**2. En cada nodo cliente:**
+
+* Instala el cliente NFS:
+
+  ```bash
+  sudo apt update
+  sudo apt install nfs-common
+  ```
+* Crea (si no existe) el usuario mpiu, que creará el directorio de destino `/home/mpiu`.
+* Monta el NFS manualmente (ejemplo si el maestro es 192.168.3.5):
+
+  ```bash
+  sudo mount 192.168.3.5:/home/mpiu /home/mpiu
+  ```
+* Para montaje automático al iniciar:
+  Edita `/etc/fstab` y agrega:
+
+  ```
+  192.168.1.10:/home/mpiu /home/mpiu nfs defaults 0 0
+  ```
+* Verifica acceso de lectura/escritura:
+
+  ```bash
+  touch /home/mpiu/test_nfs.txt
+  ls -l /home/mpiu
+  ```
+
+---
+
+#### **B) OpenSSH: Acceso sin Contraseña entre Nodos**
+
+**1. En cada nodo (como usuario `mpiu`):**
+
+* Instala el servidor y cliente SSH:
+
+  ```bash
+  sudo apt update
+  sudo apt install openssh-server openssh-client
+  ```
+* Genera una clave SSH (solo una vez, si no existe):
+
+  ```bash
+  su - mpiu
+  ssh-keygen -t rsa -b 4096 -N "" -f ~/.ssh/id_rsa
+  ```
+* Copia la clave pública a los demás nodos (repite para cada dirección IP o hostname):
+
+  ```bash
+  ssh-copy-id mpiu@<ip_de_otro_nodo>
+  ```
+
+  *(Hazlo en todos los sentidos, para permitir comunicación de todos-a-todos)*
+* Asegura los permisos:
+
+  ```bash
+  chmod -R 700 ~/.ssh
+  chmod 600 ~/.ssh/authorized_keys
+  ```
+* Prueba la conexión (debe entrar sin pedir contraseña):
+
+  ```bash
+  ssh mpiu@<ip_de_otro_nodo> hostname
+  ```
+
+---
+
+#### **C) MPICH: Instalación en Todos los Nodos**
+
+**1. En cada nodo:**
+
+* Instala las dependencias y MPICH:
+
+  ```bash
+  sudo apt update
+  sudo apt install mpich
+  ```
+* Verifica la instalación:
+
+  ```bash
+  mpicc --version
+  mpiexec --version
+  ```
+* Comprueba que los paths a MPICH sean los mismos en todos los nodos (`which mpirun`).
+
 ### 1.2 Herramientas y Automatización
 
 Se desarrolló una **interfaz gráfica en Python (PyQt5)** que automatiza la configuración, ejecución y monitoreo del procesamiento distribuido. La interfaz permite:
@@ -34,6 +153,12 @@ La interfaz ejecuta, vía subprocess, el comando:
 
 ```bash
 mpirun -np <total_slots> -f <machinefile> ./programa <kernel_size> <directorio_imagenes>
+```
+
+La interfaz se ejecuta, vía python:
+
+```bash
+python inter.py
 ```
 
 ## 2. Funcionamiento Interno: main.c y distribución de tareas
@@ -92,8 +217,7 @@ mpirun -np <total_slots> -f <machinefile> ./programa <kernel_size> <directorio_i
 ## 4. Condiciones de Operación y Experimentos
 
 * Todos los nodos deben comunicarse por MPI y montar la carpeta compartida por NFS.
-* Se utiliza un switch Ethernet con baja latencia (<1 ms ping).
-* Se ejecutan pruebas de 600 imágenes, repitiendo el experimento 5 veces y reportando el promedio.
+* Se ejecutan pruebas de 600 imágenes, repitiendo el experimento 3 veces y reportando el promedio.
 * La interfaz gráfica puede ejecutarse desde cualquier nodo (idealmente el maestro).
 
 ## 5. Resumen Visual del Flujo
